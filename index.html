@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Chat Heaven — Alice (8‑Layer + Advanced + Demo + Ads)</title>
+<meta name="description" content="Alice with 8-layer hierarchical dictionary, advanced chat algorithm, demo mode, ad panel, memory, and syntax-aware replies." />
+<style>
+  :root{
+    --bg:#f5f6f8; --fg:#1f2937; --muted:#6b7280; --panel:#ffffff; --line:#d1d5db;
+    --primary:#4a90e2; --primary-hover:#3b78c2; --user:#e6f0ff;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;background:var(--bg);color:var(--fg);display:flex}
+  #chatContainer{flex:1;display:grid;grid-template-rows:auto 1fr auto;background:var(--panel);border-right:1px solid var(--line);min-width:0}
+  header{background:var(--panel);border-bottom:1px solid var(--line);padding:.75rem 1rem;display:flex;justify-content:space-between;align-items:center}
+  .brand{display:flex;align-items:center;gap:.5rem;font-weight:700}
+  .pill{font-size:.75rem;color:#0d9488;background:#ecfeff;border:1px solid #99f6e4;padding:.15rem .5rem;border-radius:999px;font-weight:600}
+  .controls{display:flex;gap:.5rem;align-items:center}
+  .subtitle{color:var(--muted);font-size:.9rem}
+  button.btn{font-size:.85rem;padding:.45rem .75rem;border:1px solid var(--line);background:#f3f4f6;border-radius:6px;cursor:pointer}
+  button.btn:hover{background:#e5e7eb}
+  button.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
+  button.primary:hover{background:var(--primary-hover)}
+  #chat{overflow-y:auto;padding:1rem;display:flex;flex-direction:column;gap:.6rem}
+  .msg{max-width:70%;padding:.65rem .85rem;border-radius:8px;line-height:1.45;white-space:pre-wrap;border:1px solid var(--line);background:var(--panel)}
+  .msg.user{align-self:flex-end;background:var(--user);border-color:#a5c8e6}
+  .msg.bot{align-self:flex-start}
+  .chips{display:flex;gap:.35rem;flex-wrap:wrap;margin:.25rem 0 0 .25rem}
+  .chip{font-size:.72rem;padding:.15rem .4rem;border:1px solid var(--line);border-radius:999px;color:#4b5563;background:#f9fafb}
+  #inputBar{display:flex;gap:.5rem;border-top:1px solid var(--line);background:var(--panel);padding:.6rem}
+  #userInput{flex:1;padding:.6rem;border:1px solid var(--line);border-radius:6px;font-size:1rem;min-width:0}
+  #userInput:focus{outline:none;border-color:var(--primary)}
+  #sendBtn{background:var(--primary);color:#fff;border:none;border-radius:6px;padding:.6rem 1rem;cursor:pointer}
+  #sendBtn:hover{background:var(--primary-hover)}
+  /* Ad panel */
+  #adSpace{width:300px;background:var(--panel);border-left:1px solid var(--line);padding:1rem}
+  #adSpace h3{margin:0 0 .75rem;font-size:1rem;color:var(--muted)}
+  .ad-slot{border:1px solid var(--line);border-radius:6px;height:250px;display:grid;place-items:center;color:#6b7280;background:#fafafa;margin-bottom:1rem}
+  @media (max-width:900px){
+    body{flex-direction:column}
+    #chatContainer{border-right:none}
+    #adSpace{width:100%;border-left:none;border-top:1px solid var(--line);order:2}
+  }
+</style>
+</head>
+<body>
+<div id="chatContainer">
+  <header>
+    <div class="brand">
+      <span aria-hidden="true">☁️</span>
+      <span id="botTitle">Chat Heaven — Alice</span>
+      <span class="pill" id="statusPill">Live</span>
+    </div>
+    <div class="controls">
+      <span class="subtitle" id="botGoal">Goal: Chat</span>
+      <button id="demoBtn" class="btn">Run Demo</button>
+      <button id="exportBtn" class="btn">Export</button>
+      <button id="resetBtn" class="btn">Reset</button>
+    </div>
+  </header>
+  <div id="chat" aria-live="polite" aria-label="Chat transcript"></div>
+  <div id="inputBar">
+    <input id="userInput" type="text" placeholder="Type your message..." aria-label="Type your message" />
+    <button id="sendBtn" class="primary" aria-label="Send message">Send</button>
+  </div>
+</div>
+<aside id="adSpace">
+  <h3>Sponsored</h3>
+  <div class="ad-slot">Your Ad Here (300x250)</div>
+  <div class="ad-slot" style="height:120px">Secondary Ad</div>
+</aside>
+
+<script>
+/* ===========================
+   Memory + Topics
+=========================== */
+let memory = JSON.parse(localStorage.getItem('ch_memory') || '[]'); // [{user,bot,pathKey,pathArr,syntax,sentiment,t}]
+let topicMap = JSON.parse(localStorage.getItem('ch_topics') || '{}'); // pathKey -> score
+
+function persist(){
+  localStorage.setItem('ch_memory', JSON.stringify(memory));
+  localStorage.setItem('ch_topics', JSON.stringify(topicMap));
+}
+function decayTopics(){
+  let changed=false;
+  for (const k in topicMap){
+    topicMap[k] = +(topicMap[k] * 0.985).toFixed(4);
+    if (topicMap[k] < 0.1){ delete topicMap[k]; changed=true; }
+  }
+  if (changed) persist();
+}
+
+/* ===========================
+   Personality
+=========================== */
+const personality = {
+  name: "Alice",
+  goal: "Chat",
+  sig: ["low-key","real talk","plot twist"],
+  flavorByMain:{
+    tech:{tone:"precise",emoji:["🤖","🧠","💡"]},
+    art:{tone:"descriptive",emoji:["🎨","🖌️","🌈"]},
+    sports:{tone:"energetic",emoji:["🏅","🏀","⚡"]},
+    business:{tone:"pragmatic",emoji:["📈","💼","🧭"]},
+    science:{tone:"curious",emoji:["🔬","🧪","🛰️"]},
+    lifestyle:{tone:"laid-back",emoji:["☕","🌿","🕯️"]},
+    pop:{tone:"playful",emoji:["🎬","🎵","✨"]},
+    general:{tone:"neutral",emoji:["💬","📎","📌"]}
+  }
+};
+document.getElementById('botTitle').textContent = `Chat Heaven — ${personality.name}`;
+document.getElementById('botGoal').textContent = `Goal: ${personality.goal}`;
+
+/* ===========================
+   8-Layer Dictionary
+   Path: main → sub → micro → nano → pico → femto → atto → zepto
+=========================== */
+const classes = {
+  tech: {
+    ai: {
+      nlp: {
+        tokenization: {
+          bpe: {
+            merge_rules: {
+              exceptions: {
+                rare_entities: [
+                  "rare named entity locking","entity lock","ner lock","protect entity tokens","custom vocab lock"
+                ],
+                numeric_tokens: [
+                  "numeric tokenization","digit merge rules","currency tokenization","number token handling"
+                ]
+              }
+            },
+            vocab_optimization: {
+              pruning: {
+                low_freq: ["low frequency pruning","rare token removal","prune vocab"],
+                domain_specific: ["domain vocab","industry terms","jargon lock","protected terms"]
+              }
+            }
+          },
+          wordpiece: {
+            vocab: {
+              updates: {
+                add_specials: ["[UNK]","[CLS]","[SEP]","special tokens","vocab specials"]
+              }
+            }
+          }
+        }
+      },
+      ml: {
+        supervised: {
+          classification: {
+            tree_based: {
+              xgboost: ["xgboost","gradient boosting","eta","max_depth","boosted trees"]
+            }
+          }
+        },
+        unsupervised: {
+          embedding: {
+            reduction: {
+              manifold: ["umap","tsne","low-dimensional embedding"]
+            }
+          }
+        }
+      }
+    },
+    hardware: {
+      computing: {
+        cpu: {
+          architecture: {
+            x86_variants: ["x86","x86-64","sse","avx","instruction set"]
+          }
+        },
+        gpu: {
+          architecture: {
+            tensor_core: ["tensor core","cuda","rt core","shader unit"]
+          }
+        }
+      }
+    }
+  },
+  art: {
+    visual: {
+      digital: {
+        vector: {
+          iconography: {
+            microgrid: ["8pt grid","4pt grid","pixel snapping","grid system"]
+          }
+        }
+      }
+    }
+  },
+  sports: {
+    team: {
+      basketball: {
+        offense: {
+          perimeter: {
+            three_point: ["three-pointer","catch and shoot","spot-up","corner three"]
+          }
+        }
+      },
+      football: {
+        defense: {
+          secondary: {
+            coverage: ["zone coverage","man coverage","press coverage"]
+          }
+        }
+      }
+    }
+  },
+  business: {
+    product: {
+      lifecycle: {
+        discovery: {
+          research_ops: {
+            synthesis: ["affinity mapping","thematic clustering","insight generation"]
+          }
+        }
+      }
+    }
+  },
+  science: {
+    physics: {
+      quantum: {
+        measurement: {
+          decoherence: {
+            noise_models: ["amplitude damping","phase damping","depolarizing channel"]
+          }
+        }
+      }
+    }
+  },
+  lifestyle: {
+    wellness: {
+      sleep: {
+        hygiene: {
+          blue_light: {
+            filters: ["night shift","flux","blue light glasses"]
+          }
+        }
+      }
+    }
+  },
+  pop: {
+    media: {
+      film: {
+        writing: {
+          structure: {
+            beat_sheet: ["save the cat","inciting incident","midpoint","dark night of the soul"]
+          }
+        }
+      }
+    }
+  }
+};
+
+/* Build phrase index for deep lookup */
+const phraseIndex = {};
+(function indexDictionary(){
+  function crawl(node, path){
+    for (const key in node){
+      const val = node[key];
+      const nextPath = [...path, key];
+      if (Array.isArray(val)){
+        for (const phrase of val){
+          phraseIndex[phrase.toLowerCase()] = nextPath;
+        }
+      } else if (val && typeof val === 'object'){
+        crawl(val, nextPath);
+      }
+    }
+  }
+  crawl(classes, []);
+})();
+
+function classifyMessage(msg){
+  const m = msg.toLowerCase();
+  let best = null;
+  const phrases = Object.keys(phraseIndex).sort((a,b)=>b.length - a.length);
+  for (const ph of phrases){
+    if (m.includes(ph)){
+      const p = phraseIndex[ph];
+      if (!best || p.length > best.length) best = p;
+    }
+  }
+  return best || ["general"];
+}
+function normalizePath(path){
+  const labels = ["main","sub","micro","nano","pico","femto","atto","zepto"];
+  const o = {};
+  for (let i=0;i<labels.length;i++) o[labels[i]] = path[i] || null;
+  o.depth = path.filter(Boolean).length;
+  o.key = path.join('>');
+  return o;
+}
+
+/* ===========================
+   Syntax & Sentiment
+=========================== */
+function detectSyntax(msg){
+  if (/\b(lol|btw|omg|haha|lmao|idk|imo)\b/i.test(msg)) return "casual";
+  if (/[?]/.test(msg) && /\b(why|how|what|which|explain|steps?)\b/i.test(msg)) return "analytical";
+  if (msg.length < 40 && !/[?!.]/.test(msg)) return "direct";
+  return "narrative";
+}
+function detectSentiment(text){
+  const pos = ["good","great","love","like","awesome","happy","yes","cool","nice","amazing","fun","enjoy","thanks","thank","solid","clean"];
+  const neg = ["bad","hate","worst","no","sad","angry","annoyed","problem","issue","bug","broken","bored","tired","sorry","meh","ugh","lag"];
+  const words = (text.toLowerCase().match(/\b[\w'-]+\b/g) || []);
+  let s=0; for (const w of words){ if (pos.includes(w)) s++; if (neg.includes(w)) s--; }
+  return s>0?"positive":s<0?"negative":"neutral";
+}
+
+/* ===========================
+   Semantic-ish recall (keyword overlap)
+=========================== */
+function semanticRecall(query){
+  const q = (query.toLowerCase().match(/\b[\w'-]+\b/g) || []);
+  let best = null, bestScore = 0;
+  for (const m of memory.slice(-50)){
+    const words = (m.user.toLowerCase().match(/\b[\w'-]+\b/g) || []);
+    const overlap = words.filter(w=>q.includes(w)).length;
+    if (overlap > bestScore){ bestScore = overlap; best = m; }
+  }
+  return bestScore >= 3 ? best : null; // only if reasonably related
+}
+
+/* ===========================
+   Advanced Chat Algorithm
+=========================== */
+function choose(arr){ return arr[Math.floor(Math.random()*arr.length)] || ""; }
+function cap(s){ return (s||"").charAt(0).toUpperCase() + (s||"").slice(1); }
+
+function generateResponse(userMsg){
+  // Classify
+  const rawPath = classifyMessage(userMsg);
+  const path = normalizePath(rawPath);
+  const pathKey = path.key || "general";
+  const main = path.main && personality.flavorByMain[path.main] ? path.main : "general";
+  const flavor = personality.flavorByMain[main];
+
+  // Syntax, sentiment
+  const primarySyntax = detectSyntax(userMsg);
+  const sentiment = detectSentiment(userMsg);
+
+  // Recency weighting + topic scoring
+  const recencyBoost = memory.slice(-5).some(m => m.pathKey === pathKey) ? 2 : 0;
+  topicMap[pathKey] = (topicMap[pathKey] || 0) + 1 + recencyBoost;
+  decayTopics();
+
+  // Conversation phase (thread length on same topic)
+  const sameTopicTurns = memory.filter(m => m.pathKey === pathKey).length;
+  const phase = sameTopicTurns < 2 ? "exploration" : sameTopicTurns < 6 ? "decision" : "wrapup";
+
+  // Secondary syntax to blend in lightly
+  const secondarySyntax = primarySyntax === "analytical" ? "casual"
+                       : primarySyntax === "casual" ? "analytical"
+                       : "narrative";
+  const finalSyntax = Math.random() < 0.28 ? secondarySyntax : primarySyntax;
+
+  // Micro/Nano-level callbacks by deepest label
+  const leaf = rawPath.slice(-1)[0] || "general";
+  const adviceByLeaf = {
+    rare_entities: "Lock critical names in a protected vocab and retrain merges to avoid entity splits.",
+    numeric_tokens: "Handle digits via pre-token regex and consider separate numeric classes.",
+    xgboost: "Tune eta, max_depth, subsample; monitor validation AUC and use early stopping.",
+    microgrid: "Snap to an 8pt grid; align strokes to half-pixels to keep edges crisp.",
+    three_point: "Create gravity with corner spacing; drive kick-outs for catch-and-shoot looks.",
+    beat_sheet: "Track want vs need; anchor midpoint reversal and escalate stakes toward the finale.",
+    noise_models: "Model decoherence with amplitude/phase damping; simulate channels before mitigation.",
+    filters: "Shift displays warm after sunset and keep devices out of bed to protect sleep.",
+    synthesis: "Cluster notes by theme, then label clusters with outcome‑oriented names."
+  };
+  const microAdvice = adviceByLeaf[leaf] || "";
+
+  // Adaptive length by syntax/sentiment/depth
+  const depth = path.depth;
+  let length = "medium";
+  if (finalSyntax === "analytical" || depth >= 5) length = "long";
+  if (finalSyntax === "direct" || sentiment === "negative") length = "short";
+
+  // Phase-aware nudge
+  const phaseNudge = phase === "exploration" ? "Want to explore options or set constraints?"
+                    : phase === "decision" ? "We can choose a direction and outline next steps."
+                    : "Quick wrap: we can summarize and lock the action items.";
+
+  // Optional semantic callback
+  const recall = semanticRecall(userMsg);
+  const recallLine = recall ? `We touched this earlier when you said: “${recall.user.slice(0,80)}”.` : "";
+
+  // Compose templates
+  const trail = rawPath.join(" → ") || "general";
+  const emo = choose(flavor.emoji);
+  const sigMaybe = Math.random() > 0.9 ? ` (${choose(personality.sig)})` : "";
+  const sentimentTail = sentiment==="positive" ? " 🔥" : sentiment==="negative" ? " 😬" : "";
+
+  const T = {
+    direct: (core)=>[
+      `${emo} ${core}.`,
+      `${core}. ${microAdvice}`.trim()
+    ],
+    casual: (core)=>[
+      `${emo} Okay, that’s ${trail}. ${microAdvice ? microAdvice+" 😎" : "Say the word and we’ll dive."}`,
+      `Vibes say ${trail}. ${phaseNudge}`
+    ],
+    analytical: (core)=>[
+      `Context: ${trail}. Step 1: ${microAdvice || "Define constraints."} Step 2: prioritise the highest‑leverage variable.`,
+      `Analyzing ${trail}: assumptions → risks → moves. ${phaseNudge}`
+    ],
+    narrative: (core)=>[
+      `Picture this: inside ${trail}, the clean move is ${microAdvice || "reduce noise, amplify signal"}.`,
+      `In the arc of ${trail}, the beat that lands is simple — ${microAdvice || "tighten the focus"}.`
+    ]
+  };
+
+  const core = depth >= 5 ? `You’re deep in ${trail}` : `Reading this as ${trail}`;
+  const bank = T[finalSyntax](core);
+  let body = choose(bank);
+
+  // Threading: follow-up or summary
+  if (sameTopicTurns >= 3 && length !== "short"){
+    body += ` Also, we’ve looped this thread ${sameTopicTurns} times — want a quick summary or jump to action?`;
+  } else if (sameTopicTurns === 0 && length !== "short"){
+    body += ` If this is new terrain, I can sketch quick options.`;
+  }
+
+  if (recallLine && Math.random() > 0.5) body += ` ${recallLine}`;
+
+  // Trim by length
+  if (length === "short"){
+    body = (microAdvice ? microAdvice : `Detected: ${trail}.`) + ` ${phaseNudge}`;
+  } else if (length === "long"){
+    body += ` Here’s the quick plan: 1) Clarify goal, 2) Choose lever, 3) Execute, 4) Review.`;
+  }
+
+  const reply = `${body}${sigMaybe}${sentimentTail}`.trim();
+
+  // Store memory
+  const rec = { user:userMsg, bot:reply, pathKey, pathArr:rawPath, syntax:finalSyntax, sentiment, t:Date.now() };
+  memory.push(rec);
+  if (memory.length > 180) memory.shift();
+  persist();
+
+  return { reply, pathArr: rawPath };
+}
+
+/* ===========================
+   UI Helpers
+=========================== */
+const chatDiv = document.getElementById('chat');
+const inputEl = document.getElementById('userInput');
+const sendBtn = document.getElementById('sendBtn');
+const resetBtn = document.getElementById('resetBtn');
+const exportBtn = document.getElementById('exportBtn');
+const demoBtn = document.getElementById('demoBtn');
+
+function addChips(pathArr){
+  if (!pathArr || !pathArr.length) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'chips';
+  pathArr.forEach(p=>{
+    const s = document.createElement('span');
+    s.className = 'chip';
+    s.textContent = cap(p);
+    wrap.appendChild(s);
+  });
+  chatDiv.appendChild(wrap);
+  chatDiv.scrollTop = chatDiv.scrollHeight;
+  return wrap;
+}
+
+function appendMessage(text, sender, chips){
+  const el = document.createElement('div');
+  el.className = `msg ${sender}`;
+  el.textContent = text;
+  chatDiv.appendChild(el);
+  if (chips && chips.length) addChips(chips);
+  chatDiv.scrollTop = chatDiv.scrollHeight;
+  return el;
+}
+
+function handleSend(custom){
+  const msg = (custom!==undefined ? custom : inputEl.value).trim();
+  if (!msg) return;
+  appendMessage(msg, 'user');
+  inputEl.value = '';
+  const { reply, pathArr } = generateResponse(msg);
+  appendMessage(reply, 'bot', pathArr);
+}
+
+/* ===========================
+   Events
+=========================== */
+sendBtn.addEventListener('click', ()=>handleSend());
+inputEl.addEventListener('keydown', e=>{
+  if (e.key==='Enter' && !e.shiftKey){ e.preventDefault(); handleSend(); }
+});
+resetBtn.addEventListener('click', ()=>{
+  if (!confirm('Reset chat and memory?')) return;
+  memory = []; topicMap = {};
+  localStorage.removeItem('ch_memory');
+  localStorage.removeItem('ch_topics');
+  chatDiv.innerHTML = '';
+  appendMessage(`Fresh start. I’ll read your depth and mirror your style.`, 'bot');
+});
+exportBtn.addEventListener('click', ()=>{
+  const blob = new Blob([JSON.stringify({ memory, topicMap }, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `chat-heaven-alice-${Date.now()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+});
+
+/* ===========================
+   Demo Mode
+=========================== */
+let demoRunning = false;
+async function runDemo(){
+  if (demoRunning) return;
+  demoRunning = true;
+  demoBtn.textContent = 'Running…';
+
+  const script = [
+    "Hey Alice, show me what you can do.",
+    "I'm dealing with rare named entity locking in BPE tokenization.",
+    "Could xgboost help with our classifier pipeline?",
+    "I like the 8pt grid for iconography.",
+    "Wrap this thread please."
+  ];
+
+  for (let i=0;i<script.length;i++){
+    handleSend(script[i]);
+    await new Promise(r=>setTimeout(r, 1800 + Math.random()*1200));
+  }
+
+  demoBtn.textContent = 'Run Demo';
+  demoRunning = false;
+}
+demoBtn.addEventListener('click', runDemo);
+
+/* ===========================
+   Bootstrap
+=========================== */
+(function boot(){
+  if (memory.length===0){
+    appendMessage(`Welcome to Chat Heaven — I’m Alice. 8‑layer topic detection + an adaptive chat engine. Type anything or hit “Run Demo”.`, 'bot');
+  } else {
+    for (const m of memory.slice(-30)){
+      if (m.user) appendMessage(m.user, 'user');
+      if (m.bot) appendMessage(m.bot, 'bot', m.pathArr);
+    }
+    appendMessage(`Cloud restored. Where were we?`, 'bot');
+  }
+})();
+</script>
+</body>
+</html>
